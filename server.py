@@ -103,7 +103,9 @@ def save_memory(
         VALUES (%s, %s, %s)
         ON DUPLICATE KEY UPDATE
             content = %s,
-            category = %s
+            category = %s,
+              is_deleted = 0,
+        deleted_time = NULL
     """
 
     # 连接数据库，使用结束后自动关闭
@@ -140,6 +142,7 @@ def get_memory(memory_key: str) -> str:
         SELECT content
         FROM ai_memory
         WHERE memory_key = %s
+        AND is_deleted = 0
     """
 
     with closing(get_connection()) as conn:
@@ -196,7 +199,7 @@ def list_memories(
                 '%Y-%m-%d %H:%i:%S'
             ) AS update_time
         FROM ai_memory
-        WHERE 1 = 1
+        WHERE is_deleted = 0
     """
 
     # 存储SQL参数
@@ -270,10 +273,11 @@ def search_memory(
                 '%Y-%m-%d %H:%i:%S'
             ) AS update_time
         FROM ai_memory
-        WHERE (
-            LOCATE(%s, memory_key) > 0
-            OR LOCATE(%s, content) > 0
-        )
+     WHERE is_deleted = 0
+AND (
+    LOCATE(%s, memory_key) > 0
+    OR LOCATE(%s, content) > 0
+)
     """
 
     # 搜索参数
@@ -302,7 +306,81 @@ def search_memory(
             result = cursor.fetchall()
 
             return result
-            
+
+
+@mcp.tool()
+def delete_memory(
+    memory_key: str,
+    confirm: bool = False
+) -> str:
+    """
+    根据记忆唯一标识逻辑删除一条记忆。
+
+    删除前必须先查询并展示记忆内容，
+    等待用户明确确认后才能执行删除。
+
+    参数：
+    memory_key: 记忆唯一标识
+    confirm: 是否确认删除，默认False
+    """
+
+    # 去除前后空格
+    memory_key = memory_key.strip()
+
+    # 校验参数
+    if not memory_key:
+        return "记忆标识不能为空"
+
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor(dictionary=True)) as cursor:
+
+            # 查询需要删除的记录
+            query_sql = """
+                SELECT id, memory_key, content
+                FROM ai_memory
+                WHERE memory_key = %s
+                AND is_deleted = 0
+            """
+
+            cursor.execute(query_sql, (memory_key,))
+
+            result = cursor.fetchone()
+
+            # 判断记录是否存在
+            if result is None:
+                return "记忆不存在或已经被删除"
+
+            # 未确认时，只返回预览信息
+            if not confirm:
+                return (
+                    f"准备删除以下记忆：\n"
+                    f"记忆标识：{result['memory_key']}\n"
+                    f"记忆内容：{result['content']}\n"
+                    f"请确认是否删除"
+                )
+
+            # 执行逻辑删除
+            update_sql = """
+                UPDATE ai_memory
+                SET is_deleted = 1,
+                    deleted_time = NOW()
+                WHERE id = %s
+                AND is_deleted = 0
+            """
+
+            cursor.execute(update_sql, (result["id"],))
+
+            # 获取受影响的行数
+            affected_rows = cursor.rowcount
+
+            # 提交事务
+            conn.commit()
+
+            if affected_rows == 0:
+                return "未删除任何记忆"
+
+            return f"记忆删除成功：{memory_key}"
+
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

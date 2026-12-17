@@ -227,5 +227,82 @@ def list_memories(
             return result
 
 
+@mcp.tool()
+def search_memory(
+    keyword: str,
+    category: str = "",
+    limit: int = 10
+) -> list[dict]:
+    """
+    根据关键词搜索用户的长期记忆。
+
+    当用户询问过去的学习经历、个人信息、
+    历史项目、技术经验等内容时调用。
+
+    支持搜索记忆标识和记忆内容。
+
+    参数：
+    keyword: 搜索关键词，必填
+    category: 记忆分类，可选
+    limit: 返回数量，默认10条，最多50条
+    """
+
+    # 去除关键词和分类前后的空格
+    keyword = keyword.strip()
+    category = category.strip()
+
+    # 判断关键词是否为空
+    if not keyword:
+        return []
+
+    # 限制查询数量
+    limit = max(1, min(limit, 50))
+
+    # 基础SQL
+    sql = """
+        SELECT
+            id,
+            memory_key,
+            content,
+            category,
+            DATE_FORMAT(
+                update_time,
+                '%Y-%m-%d %H:%i:%S'
+            ) AS update_time
+        FROM ai_memory
+        WHERE (
+            LOCATE(%s, memory_key) > 0
+            OR LOCATE(%s, content) > 0
+        )
+    """
+
+    # 搜索参数
+    params = [keyword, keyword]
+
+    # 动态添加分类条件
+    if category:
+        sql += " AND category = %s"
+        params.append(category)
+
+    # 按照更新时间倒序排列
+    sql += " ORDER BY update_time DESC, id DESC"
+
+    # 限制返回数量
+    sql += " LIMIT %s"
+    params.append(limit)
+
+    # 连接数据库
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor(dictionary=True)) as cursor:
+
+            # 执行SQL
+            cursor.execute(sql, tuple(params))
+
+            # 获取查询结果
+            result = cursor.fetchall()
+
+            return result
+            
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

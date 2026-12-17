@@ -1,0 +1,19 @@
+[project]
+name = "mcp-study"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "zhangdanyang19881020-web", email = "zdy_19881020@163.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]>=1.12,<2",
+]
+
+[project.scripts]
+mcp-study = "mcp_study:main"
+
+[build-system]
+requires = ["uv_build>=0.12.24,<0.13.0"]
+build-backend = "uv_build"

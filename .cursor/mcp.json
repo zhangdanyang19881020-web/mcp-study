@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "ecommerce-mcp": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/Users/zhangdaya/python-projects/mcp-study",
+        "run",
+        "python",
+        "ecommerce_server.py"
+      ]
+    }
+  }
+}

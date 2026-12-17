@@ -1,34 +1,231 @@
 from mcp.server.fastmcp import FastMCP
 
-#创建MCP服务
-mcp = FastMCP("my-mcp-server")
+from database import get_connection
+from contextlib import closing
 
-#注册一个工具
+mcp = FastMCP("ecommerce-mcp")
+
+SORT_COLUMNS = {"id", "name", "category", "platform", "fans", "sales"}
+
+
 @mcp.tool()
-def add(a: int, b: int) -> int:
-    """加法"""
-    return a + b
+def search_daren(
+    category: str | None = None,
+    platform: str | None = None,
+    min_fans: int | None = None,
+    max_fans: int | None = None,
+    min_sales: int | None = None,
+    sort_by: str = "id",
+    limit: int = 10,
+) -> list[dict]:
+    """按类目、平台、粉丝数和销售额查询达人。
 
-#注册一个工具
+    Args:
+        category: 商品类目，例如美妆或服装
+        platform: 所属平台，例如抖音
+        min_fans: 最低粉丝数量
+        max_fans: 最高粉丝数量
+        min_sales: 最低销售金额
+        sort_by: 排序字段，可选 id、name、category、platform、fans、sales
+        limit: 返回条数，默认 10
+    """
+    if sort_by not in SORT_COLUMNS:
+        raise ValueError(f"不支持的排序字段: {sort_by}")
+
+    limit = max(1, min(int(limit), 100))
+    sql = """
+        SELECT id, name, category, platform, fans, sales
+        FROM mcp_daren
+        WHERE 1 = 1
+    """
+    params: list[object] = []
+
+    if category:
+        sql += " AND category = %s"
+        params.append(category)
+    if platform:
+        sql += " AND platform = %s"
+        params.append(platform)
+    if min_fans is not None:
+        sql += " AND fans >= %s"
+        params.append(min_fans)
+    if max_fans is not None:
+        sql += " AND fans <= %s"
+        params.append(max_fans)
+    if min_sales is not None:
+        sql += " AND sales >= %s"
+        params.append(min_sales)
+
+    sql += f" ORDER BY {sort_by} DESC LIMIT %s"
+    params.append(limit)
+
+    connection = get_connection()
+    try:
+        with connection.cursor(dictionary=True) as cursor:
+            cursor.execute(sql, params)
+            return list(cursor.fetchall())
+    finally:
+        connection.close()
+
 @mcp.tool()
-def subtract(a: int, b: int) -> int:
-    """减法"""
-    return a - b
+def save_memory(
+    memory_key: str,
+    content: str,
+    category: str = "general"
+) -> str:
+    """
+    保存或更新用户的长期记忆。
 
-#注册一个工具
+    当用户明确要求记住某件事情、
+    保存学习进度、保存个人偏好时调用。
+
+    参数：
+    memory_key: 记忆唯一标识，例如 study_mcp
+    content: 需要保存的记忆内容
+    category: 记忆分类，例如 study、personal、project
+    """
+
+    # 校验参数
+    memory_key = memory_key.strip()
+    content = content.strip()
+    category = category.strip() or "general"
+
+    if not memory_key or not content:
+        return "记忆标识和记忆内容不能为空"
+
+    if len(memory_key) > 100 or len(category) > 50:
+        return "记忆标识或分类长度超出限制"
+
+    # 编写SQL
+    sql = """
+        INSERT INTO ai_memory
+        (memory_key, content, category)
+        VALUES (%s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            content = %s,
+            category = %s
+    """
+
+    # 连接数据库，使用结束后自动关闭
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor()) as cursor:
+
+            # 执行SQL
+            cursor.execute(sql, (
+                memory_key,
+                content,
+                category,
+                content,
+                category
+            ))
+
+            # 提交事务
+            conn.commit()
+
+    return f"记忆保存成功：{memory_key}"
+
 @mcp.tool()
-def multiply(a: int, b: int) -> int:
-    """乘法"""
-    return a * b
+def get_memory(memory_key: str) -> str:
+    """
+    根据记忆标识查询用户的长期记忆。
 
-#注册一个工具
+    当用户询问之前保存的信息、
+    学习进度、个人偏好时调用。
+
+    参数：
+    memory_key: 记忆唯一标识，例如 study_mcp
+    """
+
+    sql = """
+        SELECT content
+        FROM ai_memory
+        WHERE memory_key = %s
+    """
+
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor(dictionary=True)) as cursor:
+
+            # 执行查询
+            cursor.execute(sql, (memory_key,))
+
+            # 获取一条数据
+            result = cursor.fetchone()
+
+            # 判断是否存在
+            if result is None:
+                return "没有找到相关记忆"
+
+            # 返回记忆内容
+            return result["content"]
+
+            
+
 @mcp.tool()
-def divide(a: int, b: int) -> float:
-    """除法"""
-    if b == 0:
-        raise ValueError("除数不能为 0")
-    return a / b
+def list_memories(
+    category: str = "",
+    limit: int = 20
+) -> list[dict]:
+    """
+    查询用户的长期记忆列表。
 
-#启动MCP服务
+    当用户询问之前保存了哪些信息、
+    学习进度、个人资料、项目记录时调用。
+
+    支持按照分类查询，默认按照更新时间倒序排列。
+
+    参数：
+    category: 记忆分类，可选
+    limit: 返回的数据数量，默认20条，最多100条
+    """
+
+    # 限制查询数量
+    limit = max(1, min(limit, 100))
+
+    # 去除分类前后的空格
+    category = category.strip()
+
+    # 基础SQL
+    sql = """
+        SELECT
+            id,
+            memory_key,
+            content,
+            category,
+            DATE_FORMAT(
+                update_time,
+                '%Y-%m-%d %H:%i:%S'
+            ) AS update_time
+        FROM ai_memory
+        WHERE 1 = 1
+    """
+
+    # 存储SQL参数
+    params = []
+
+    # 判断是否需要按照分类查询
+    if category:
+        sql += " AND category = %s"
+        params.append(category)
+
+    # 根据更新时间倒序排列
+    sql += " ORDER BY update_time DESC, id DESC"
+
+    # 限制返回数量
+    sql += " LIMIT %s"
+    params.append(limit)
+
+    # 连接数据库
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor(dictionary=True)) as cursor:
+
+            # 执行SQL
+            cursor.execute(sql, tuple(params))
+
+            # 获取全部查询结果
+            result = cursor.fetchall()
+
+            return result
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

@@ -382,5 +382,74 @@ def delete_memory(
             return f"记忆删除成功：{memory_key}"
 
 
+@mcp.tool()
+def restore_memory(
+    memory_key: str,
+    confirm: bool = False
+) -> str:
+    """
+    恢复一条已经被逻辑删除的AI长期记忆。
+
+    memory_key: 记忆标识
+    confirm: 是否确认恢复，默认只预览
+    """
+
+    memory_key = memory_key.strip()
+
+    if not memory_key:
+        return "记忆标识不能为空"
+
+    with closing(get_connection()) as conn:
+        with closing(conn.cursor(dictionary=True)) as cursor:
+
+            # 第一步：查询已经删除的记忆
+            sql = """
+                SELECT id, memory_key, content, deleted_time
+                FROM ai_memory
+                WHERE memory_key = %s
+                AND is_deleted = 1
+                LIMIT 1
+            """
+
+            cursor.execute(sql, (memory_key,))
+
+            memory = cursor.fetchone()
+
+            # 第二步：判断记忆是否存在
+            if not memory:
+                return "没有找到已删除的记忆"
+
+            # 第三步：未确认时，只展示预览
+            if not confirm:
+                return (
+                    f"即将恢复以下记忆：\n"
+                    f"记忆标识：{memory['memory_key']}\n"
+                    f"记忆内容：{memory['content']}\n"
+                    f"删除时间：{memory['deleted_time']}\n"
+                    f"请确认是否恢复"
+                )
+
+            # 第四步：执行恢复操作
+            update_sql = """
+                UPDATE ai_memory
+                SET is_deleted = 0,
+                    deleted_time = NULL
+                WHERE id = %s
+                AND is_deleted = 1
+            """
+
+            cursor.execute(update_sql, (memory["id"],))
+
+            affected_rows = cursor.rowcount
+
+            # 第五步：提交事务
+            conn.commit()
+
+            if affected_rows == 0:
+                return "未恢复任何记忆"
+
+            return f"记忆恢复成功：{memory_key}"
+            
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

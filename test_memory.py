@@ -1,8 +1,6 @@
-from server import delete_memory
+from server import restore_memory
 
-result = delete_memory(
-    memory_key="test_delete",
-    confirm=True
-)
+# 第一次调用，只预览
+result = restore_memory("test_delete", True)
 
 print(result)

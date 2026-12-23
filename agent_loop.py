@@ -25,12 +25,20 @@ MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 MAX_STEPS = 5
 
 
-# 本次允许使用的工具
+# 允许AI使用的工具
 ALLOWED_TOOLS = {
     "search_daren",
     "search_memory",
     "list_memories",
-    "save_memory"
+    "save_memory",
+    "delete_memory",
+    "restore_memory"
+}
+
+# 必须经过人工确认的工具
+CONFIRM_TOOLS = {
+    "delete_memory",
+    "restore_memory"
 }
 
 async def get_tools(session):
@@ -57,6 +65,62 @@ async def get_tools(session):
 
     return tools
 
+
+async def confirm_memory_operation(session, tool_name, arguments):
+
+    # 获取记忆标识
+    memory_key = arguments.get("memory_key")
+
+    if not isinstance(memory_key, str) or not memory_key.strip():
+        return False, "记忆标识不能为空"
+
+    # 定义操作名称
+    operation_names = {
+        "delete_memory": "删除记忆",
+        "restore_memory": "恢复记忆"
+    }
+
+    operation_name = operation_names[tool_name]
+
+    # 第一次调用，只进行预览
+    preview_result = await session.call_tool(
+        tool_name,
+        arguments={
+            "memory_key": memory_key,
+            "confirm": False
+        }
+    )
+
+    # 提取预览结果
+    preview_text = "\n".join(
+        item.text
+        for item in preview_result.content
+        if item.type == "text"
+    )
+
+    # 预览失败则停止执行
+    if preview_result.isError or not preview_text.strip():
+        return False, "无法获取操作预览，已停止执行"
+
+    print("\n" + "=" * 50)
+    print("需要人工确认")
+    print("操作类型：", operation_name)
+    print("记忆标识：", memory_key)
+    print("操作预览：", preview_text)
+    print("=" * 50)
+
+    # 获取用户真实输入
+    answer = await asyncio.to_thread(
+        input,
+        "是否确认执行？输入 yes 确认，其他内容取消："
+    )
+
+    if answer.strip().lower() == "yes":
+        return True, "用户已确认"
+
+    return False, "用户已取消操作，本轮不要再次请求执行"
+
+
 async def execute_tool(session, tool_call):
 
     # 获取工具名称
@@ -67,28 +131,29 @@ async def execute_tool(session, tool_call):
         tool_call.function.arguments
     )
 
-    print("\n正在执行工具：", tool_name)
+    print("\nAI选择工具：", tool_name)
     print("工具参数：", arguments)
 
     # 检查工具是否允许执行
     if tool_name not in ALLOWED_TOOLS:
-        return "该工具暂时没有开放执行权限"
-        
-    # 如果AI准备保存记忆
+        return "当前工具没有执行权限"
+
+    # -------------------------
+    # 保存记忆参数校验
+    # -------------------------
+
     if tool_name == "save_memory":
 
-        memory_key = arguments.get("memory_key", "")
-        content = arguments.get("content", "")
-        category = arguments.get("category", "")
+        memory_key = arguments.get("memory_key")
+        content = arguments.get("content")
+        category = arguments.get("category")
 
-        # 检查必填参数
         if not isinstance(memory_key, str) or not memory_key.strip():
             return "保存失败：记忆标识不能为空"
 
         if not isinstance(content, str) or not content.strip():
             return "保存失败：记忆内容不能为空"
 
-        # 限制允许保存的分类
         allowed_categories = {
             "personal",
             "preference",
@@ -100,17 +165,40 @@ async def execute_tool(session, tool_call):
         if category not in allowed_categories:
             return "保存失败：记忆分类不正确"
 
-        print("\n准备保存长期记忆")
-        print("记忆标识：", memory_key)
-        print("记忆分类：", category)
-        print("记忆内容：", content)
-    # 真正执行MCP工具
+    # -------------------------
+    # 人工确认机制
+    # -------------------------
+
+    if tool_name in CONFIRM_TOOLS:
+
+        confirmed, message = await confirm_memory_operation(
+            session,
+            tool_name,
+            arguments
+        )
+
+        # 用户拒绝或预览失败
+        if not confirmed:
+            return message
+
+        # 由Python重新构建真实执行参数
+        arguments = {
+            "memory_key": arguments["memory_key"],
+            "confirm": True
+        }
+
+        print("\n用户已确认，开始执行操作")
+
+    # -------------------------
+    # 正式执行MCP工具
+    # -------------------------
+
     result = await session.call_tool(
         tool_name,
         arguments=arguments
     )
 
-    # 提取工具返回的文本
+    # 提取执行结果
     contents = []
 
     for item in result.content:
@@ -120,13 +208,12 @@ async def execute_tool(session, tool_call):
 
     tool_result = "\n".join(contents)
 
-    # 判断执行是否成功
+    # 判断是否执行失败
     if result.isError:
-        print("工具执行失败")
         return "工具执行失败：" + tool_result
 
-    print("工具执行成功")
-    print("返回结果：", tool_result[:500])
+    print("\n工具返回结果：")
+    print(tool_result)
 
     return tool_result or "工具未返回文本数据"
 

@@ -94,12 +94,17 @@ async def main():
                     tool_choice="auto"
                 )
 
-                # 获取AI返回的消息
+               # 获取大模型返回的消息
                 message = response.choices[0].message
 
-                # 判断AI是否需要调用工具
+                print("\n========== AI 决策结果 ==========")
+
+                # 判断是否需要调用工具
                 if message.tool_calls:
 
+                    print("AI 决定调用工具")
+
+                    # 遍历所有需要调用的工具
                     for tool_call in message.tool_calls:
 
                         # 获取工具名称
@@ -107,26 +112,22 @@ async def main():
 
                         # 获取工具参数
                         arguments = json.loads(
-                            tool_call.function.arguments
+                            tool_call.function.arguments or "{}"
                         )
 
-                        # 获取工具调用ID
-                        tool_id = tool_call.id
-
-                        print("\nAI决定调用工具")
+                        # 获取本次调用的唯一ID
+                        tool_call_id = tool_call.id
 
                         print("工具名称：", tool_name)
-
                         print("工具参数：", arguments)
-
-                        print("调用ID：", tool_id)
+                        print("调用ID：", tool_call_id)
 
                 else:
 
-                    print("\nAI：", message.content)
+                    print("AI 决定直接回答")
+                    print("回答内容：", message.content)
 
             except Exception as e:
-
                 print("发生错误：", e)
 
 
